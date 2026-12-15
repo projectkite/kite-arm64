@@ -5,6 +5,7 @@ import * as NodeSea from "node:sea";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { createSpeechAudio } from "./audio.ts";
 
+import { mai, maiWorkerUrl } from "./mai.ts";
 // Inline the small child entry so the packaged CLI does not need a separate worker artifact.
 const entry = `
 const createSpeechAudio = ${createSpeechAudio.toString()};
@@ -345,6 +346,11 @@ export async function loadNativeSpeechModel(
   acceleration = "auto",
   vadPath?: string,
 ) {
+  if (path === mai.id) {
+    const worker = maiWorkerUrl();
+    if (!worker) throw new Error("MAI is not configured");
+    return loadNativeSpeechModelOnce(path, signal, worker, "cpu", undefined);
+  }
   try {
     return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration, vadPath);
   } catch (error) {

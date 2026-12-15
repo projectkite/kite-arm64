@@ -30,6 +30,7 @@ import {
   normalizeSpeechCustomWords,
   speechRecognitionWords,
 } from "./customWords.ts";
+import { mai, isMai, maiWorkerUrl, type SelectedModel } from "./mai.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
@@ -316,8 +317,12 @@ const make = Effect.gen(function* () {
     ServerSettings.ServerSettingsService["Service"]["getSettings"]
   >;
 
-  const selectedModel = (settings: SettingsSnapshot): SpeechModel =>
-    getSpeechModel(settings.speechModelId) ?? getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
+  const maiUrl = maiWorkerUrl();
+  const lookupModel = (id: string) => (maiUrl && id === mai.id ? mai : getSpeechModel(id));
+  const selectedModel = (settings: SettingsSnapshot): SelectedModel =>
+    lookupModel(settings.speechModelId) ?? getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
+  const isReady = (definition: SelectedModel) =>
+    isMai(definition) ? Effect.succeed(true) : store.isReady(definition);
 
   let silenceRetryAt = 0;
   const acquireSilenceModel = Effect.fn("SpeechService.acquireSilenceModel")(function* (
@@ -386,7 +391,7 @@ const make = Effect.gen(function* () {
       : Effect.failCause(exit.cause);
   });
 
-  const installedModelPath = (definition: SpeechModel) =>
+  const nativeModelPath = (definition: SpeechModel) =>
     store.installedPath(definition).pipe(
       Effect.filterOrFail(
         (modelPath) => modelPath !== undefined,
@@ -394,16 +399,19 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const installedModelPath = (definition: SelectedModel) =>
+    isMai(definition) ? Effect.succeed(definition.id) : nativeModelPath(definition);
+
   const loadModel = async (
     modelPath: string,
-    definition: SpeechModel,
+    definition: SelectedModel,
     signal = lifetime.signal,
     requestedAcceleration = "auto",
     vadPath?: string,
     prewarmTimeout?: SpeechModelUnloadTimeout,
   ) => {
     const acceleration =
-      requestedAcceleration === "auto" && autoCpuModel === definition.id
+      isMai(definition) || (requestedAcceleration === "auto" && autoCpuModel === definition.id)
         ? "cpu"
         : requestedAcceleration;
     const scheduleAfterLoad = () =>
@@ -519,7 +527,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<EnvironmentSpeechStatus> {
     if (unsupportedReason) return { supported: false, reason: unsupportedReason };
     const definition = selectedModel(settings);
-    const ready = yield* store.isReady(definition);
+    const ready = yield* isReady(definition);
     const gpuDevices = yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
     const autoUsesCpu =
       gpuDevices.length === 0 ||
@@ -592,6 +600,7 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     );
+    if (maiUrl) models.push({ ...mai, active: selected === mai, state: "installed" });
     return { models };
   });
 
@@ -689,6 +698,7 @@ const make = Effect.gen(function* () {
     options: SpeechTranscriptionOptions,
     nativeStreaming: boolean,
   ) {
+    if (loadedModelId === mai.id) return undefined;
     if (!options.speechSilenceFiltering && (nativeStreaming || loaded.supportsLongForm))
       return undefined;
     return yield* acquireSilenceModel("recording");
@@ -750,7 +760,7 @@ const make = Effect.gen(function* () {
                         ? { vocabulary: recognitionWords }
                         : {}),
                     },
-                    options.speechSilenceFiltering,
+                    !isMai(definition) && options.speechSilenceFiltering,
                     vadPath,
                   );
                 },
@@ -892,7 +902,7 @@ const make = Effect.gen(function* () {
           ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
           ...(vocabulary ? { vocabulary } : {}),
         },
-        options.speechSilenceFiltering,
+        !isMai(definition) && options.speechSilenceFiltering,
         vadPath,
       );
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
@@ -1037,8 +1047,8 @@ const make = Effect.gen(function* () {
       exclusive(
         "model selection",
         Effect.gen(function* () {
-          const definition = getSpeechModel(modelId);
-          if (!definition || !(yield* store.isReady(definition)))
+          const definition = lookupModel(modelId);
+          if (!definition || !(yield* isReady(definition)))
             return yield* new SpeechModelNotFoundError({ modelId });
           yield* attempt("model selection", unloadModel);
           yield* writeSettings("model selection", { speechModelId: modelId });
@@ -1090,7 +1100,7 @@ const make = Effect.gen(function* () {
       );
       const first = linked[0]?.id;
       if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
-      if (!(yield* store.isReady(selectedModel(settings))))
+      if (!(yield* isReady(selectedModel(settings))))
         yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;
     }),
