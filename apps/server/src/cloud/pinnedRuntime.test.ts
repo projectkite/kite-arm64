@@ -71,6 +71,55 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect("installs Kite on ARM64 and only extracts resources from upstream", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const requests: string[] = [];
+      const tar = extractingRunner(fs, path);
+      const file = `t3-${version}-linux-arm64.tar.gz`;
+      const install = ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "arm64",
+        httpClient: releaseHttpClient((yield* validChecksums).replace(archiveName, file), requests),
+        runner: ProcessRunner.ProcessRunner.of({
+          run: (input) =>
+            Effect.gen(function* () {
+              const dir = input.args[input.args.indexOf("-C") + 1]!;
+              if (requests.length === 2) {
+                yield* fs.writeFileString(path.join(dir, "kite.json"), "{}").pipe(Effect.orDie);
+              } else {
+                assert.deepEqual(
+                  input.args.slice(input.args.indexOf("--strip-components=1") + 1),
+                  ["client", "lib", "node_modules", "resource-monitor"].map(
+                    (name) => `t3-${version}-linux-arm64/${name}`,
+                  ),
+                );
+              }
+              return yield* tar.run(input);
+            }),
+        }),
+        validate: () => Effect.void,
+      });
+      const paths = yield* install;
+      assert.deepEqual(
+        requests,
+        ["projectkite/kite-arm64", "pingdotgg/t3code"].flatMap((repo) =>
+          ["SHA256SUMS", file].map(
+            (asset) => `https://github.com/${repo}/releases/download/v${version}/${asset}`,
+          ),
+        ),
+      );
+      yield* fs.remove(path.join(paths.versionDir, "kite.json"));
+      assert.isTrue(yield* Effect.isFailure(install));
+    }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -470,6 +470,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
   archive: Uint8Array,
+  resourcesOnly = false,
 ) {
   const { fs, path } = input;
   const archivePath = path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
@@ -486,7 +487,18 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   yield* input.runner
     .run({
       command: cliArchiveTarCommand(input.platform, process.env),
-      args: ["-xf", archivePath, "-C", stagingDir, "--strip-components=1"],
+      args: [
+        "-xf",
+        archivePath,
+        "-C",
+        stagingDir,
+        "--strip-components=1",
+        ...(resourcesOnly
+          ? ["client", "lib", "node_modules", "resource-monitor"].map(
+              (name) => `t3-${input.version}-linux-arm64/${name}`,
+            )
+          : []),
+      ],
       timeout: PINNED_RUNTIME_INSTALL_TIMEOUT,
     })
     .pipe(
@@ -579,7 +591,19 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
+  const kite = input.platform === "linux" && input.arch === "arm64";
+  const checkKite = (dir: string) =>
+    fs.exists(input.path.join(dir, "kite.json")).pipe(
+      Effect.mapError(
+        (cause) => new PinnedRuntimeInstallError({ step: "checking the Kite archive", cause }),
+      ),
+      Effect.filterOrFail(
+        Boolean,
+        () => new PinnedRuntimeInstallError({ step: "checking the Kite archive" }),
+      ),
+    );
   if (alreadyPinned) {
+    if (kite) yield* checkKite(paths.versionDir);
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
       if (platformKey === undefined) {
@@ -640,6 +664,15 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 
   return yield* Effect.gen(function* () {
     yield* installFromArchive(input, stagingDir, archive);
+    if (kite) {
+      yield* checkKite(stagingDir);
+      // Only extract the matching upstream resources. Never replace the fork executable.
+      const resources = yield* downloadArchive({
+        ...input,
+        releaseBaseUrl: "https://github.com/pingdotgg/t3code/releases/download",
+      });
+      yield* installFromArchive(input, stagingDir, resources, true);
+    }
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);
@@ -680,7 +713,10 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
-    if (!published) yield* input.validate(paths);
+    if (!published) {
+      if (kite) yield* checkKite(paths.versionDir);
+      yield* input.validate(paths);
+    }
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
