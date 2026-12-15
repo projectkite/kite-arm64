@@ -33,8 +33,11 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { CprPeerQuotaResponse, cprPeerToAccounts } from "./cprPeerQuota.ts";
 
-const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
+const decodeHttpQuotaJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Union([HttpQuotaResponse, CprPeerQuotaResponse])),
+);
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
@@ -237,9 +240,17 @@ export const make = Effect.gen(function* () {
           Effect.timeout("10 seconds"),
           Effect.result,
         );
-      return result._tag === "Success"
-        ? { ...base, accounts: [], quotaAccounts: result.success.accounts }
-        : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
+      if (result._tag === "Failure") {
+        return { ...base, accounts: [], error: "Could not read the HTTP quota source." };
+      }
+      if ("object" in result.success) {
+        return {
+          ...base,
+          kind: "cliproxy" as const,
+          accounts: cprPeerToAccounts(result.success, checkedAt, base.label),
+        };
+      }
+      return { ...base, accounts: [], quotaAccounts: result.success.accounts };
     }
     if (managementKey.length === 0) {
       return { ...base, accounts: [], error: missingManagementKey(config) };
