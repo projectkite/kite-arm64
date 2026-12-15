@@ -1,0 +1,135 @@
+name: Kite Linux ARM64
+on:
+  push:
+    branches: [stable]
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the latest stable release if missing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency: kite-stable
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/stable'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.discover.outputs.tag }}
+      publish: ${{ steps.discover.outputs.publish }}
+      revision: ${{ steps.merge.outputs.revision }}
+      candidate: ${{ steps.merge.outputs.candidate }}
+    steps:
+      - id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish == true }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/pingdotgg/t3code/releases/latest --jq '.tag_name')
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $PUBLISH == true ]]; then
+            published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')
+            if grep -Fxq "$tag" <<< "$published"; then
+              echo "Already released $tag"
+              exit 0
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.discover.outputs.tag
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: merge
+        if: steps.discover.outputs.tag
+        env:
+          TAG: ${{ steps.discover.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --filter=blob:none --no-tags https://github.com/pingdotgg/t3code.git "refs/tags/$TAG"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            git merge --no-ff --no-commit "$upstream" || test -f .git/MERGE_HEAD
+            # Only the fork's workflow may run in this repository.
+            git rm -rf .github/workflows
+            git checkout HEAD -- .github/workflows
+            git diff --name-only --diff-filter=U
+            git commit -m "Merge upstream $TAG"
+            candidate="candidate/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            git push origin "HEAD:refs/heads/$candidate"
+            echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.revision
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Test and package
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+          bash kite/build.sh "$TAG" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: server
+          path: ${{ runner.temp }}/dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: server
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          refs="repos/$GITHUB_REPOSITORY/git/refs/heads"
+          [[ $(gh api "$refs/stable" --jq .object.sha) == "$GITHUB_SHA" ]]
+          if [[ $REVISION != "$GITHUB_SHA" ]]; then
+            gh api -X PATCH "$refs/stable" -f sha="$REVISION" -F force=false
+          fi
+          gh release create "$TAG" "t3-${TAG#v}-linux-arm64.tar.gz" SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$REVISION" --title "Kite ARM64 $TAG" --notes "Unofficial Linux ARM64 server based on T3 Code $TAG. Independent of T3 Tools."
+
+  cleanup:
+    needs: [prepare, build, publish]
+    if: always() && needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$CANDIDATE"
