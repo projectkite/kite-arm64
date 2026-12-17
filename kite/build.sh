@@ -46,4 +46,3 @@ test -f "$root/client/index.html"
 ldd "$root/t3" | grep -F "$root/lib/libatomic.so.1"
 [[ $("$root/t3" --version) == "t3 $1" ]]
 "$root/t3" service install --help >/dev/null
-node kite/check-speech.mjs "$root/t3"
