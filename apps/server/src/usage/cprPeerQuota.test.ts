@@ -1,20 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerConfigStreamEvent,
-  UsageLimitSourceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfigStreamEvent, type ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
-import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  collectLimitAccounts,
+  collectLimitNotices,
+  collectLimitPools,
+} from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";

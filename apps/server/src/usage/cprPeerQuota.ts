@@ -1,10 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- optional host-local label map read synchronously outside Effect
 import * as NodeFS from "node:fs";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderDriverKind,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

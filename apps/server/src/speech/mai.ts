@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
-import type { SpeechModel } from "./model.ts";
+import * as Effect from "effect/Effect";
+import type { ModelFile, SpeechModelStore } from "./SpeechModelStore.ts";
 
 export const maiWorkerUrl = () => {
   const file = process.env.MAI_WORKER_FILE;
@@ -22,5 +23,13 @@ export const mai = {
   accuracy: 0,
   speed: 0,
 } as const;
-export type SelectedModel = SpeechModel | typeof mai;
-export const isMai = (model: SelectedModel): model is typeof mai => model === mai;
+export const isMai = (model: ModelFile | typeof mai): model is typeof mai => model === mai;
+
+// A host-provided model has no local model file to install or link.
+export const withMai = (store: SpeechModelStore["Service"]) => ({
+  ...store,
+  isReady: (model: ModelFile | typeof mai) =>
+    isMai(model) ? Effect.succeed(true) : store.isReady(model),
+  installedPath: (model: ModelFile | typeof mai) =>
+    isMai(model) ? Effect.succeed(model.id) : store.installedPath(model),
+});
