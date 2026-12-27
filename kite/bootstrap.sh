@@ -17,7 +17,7 @@ fetch projectkite/kite-arm64 "$1"
 tar -xf "$stem.tar.gz" --strip-components=1 -C "$out"
 test -f "$out/kite.json"
 fetch pingdotgg/t3code "$1"
-tar -xf "$stem.tar.gz" --strip-components=1 -C "$out" "$stem"/{client,lib,node_modules,resource-monitor}
+tar -xf "$stem.tar.gz" --strip-components=1 -C "$out" --wildcards --no-wildcards-match-slash '*/'{client,lib,node_modules,resource-monitor}
 test -f "$out/node_modules/undici/package.json"
 [[ $("$out/t3" --version) == "t3 $1" ]]
 "$out/t3" service install --help >/dev/null

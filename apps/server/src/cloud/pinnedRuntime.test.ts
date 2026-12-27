@@ -96,12 +96,14 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
               if (requests.length === 2) {
                 yield* fs.writeFileString(path.join(dir, "kite.json"), "{}").pipe(Effect.orDie);
               } else {
-                assert.deepEqual(
-                  input.args.slice(input.args.indexOf("--strip-components=1") + 1),
-                  ["client", "lib", "node_modules", "resource-monitor"].map(
-                    (name) => `t3-${version}-linux-arm64/${name}`,
-                  ),
-                );
+                assert.deepEqual(input.args.slice(input.args.indexOf("--strip-components=1") + 1), [
+                  "--wildcards",
+                  "--no-wildcards-match-slash",
+                  "*/client",
+                  "*/lib",
+                  "*/node_modules",
+                  "*/resource-monitor",
+                ]);
               }
               return yield* tar.run(input);
             }),

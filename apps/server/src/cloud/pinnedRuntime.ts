@@ -501,9 +501,14 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
         stagingDir,
         "--strip-components=1",
         ...(resourcesOnly
-          ? ["client", "lib", "node_modules", "resource-monitor"].map(
-              (name) => `t3-${input.version}-linux-arm64/${name}`,
-            )
+          ? [
+              "--wildcards",
+              "--no-wildcards-match-slash",
+              "*/client",
+              "*/lib",
+              "*/node_modules",
+              "*/resource-monitor",
+            ]
           : []),
       ],
       timeout: PINNED_RUNTIME_INSTALL_TIMEOUT,

@@ -40,7 +40,7 @@ base=https://github.com/pingdotgg/t3code/releases/download/$1
  curl --retry 3 -fsSL "$base/SHA256SUMS" | awk -v f="$stem.tar.gz" '$2==f || $2=="*"f' | sha256sum -c -
  tar -tf "$stem.tar.gz" | cut -d/ -f2 | sed '/^$/d' | sort -u > entries
  diff -u <(printf '%s\n' client lib node_modules resource-monitor t3) entries
- tar -xf "$stem.tar.gz" "$stem"/{client,lib,node_modules,resource-monitor})
+ tar -xf "$stem.tar.gz" -C "$root" --strip-components=1 --wildcards --no-wildcards-match-slash '*/'{client,lib,node_modules,resource-monitor})
 test -f "$root/node_modules/transcribe-cpp/dist/index.js"
 test -f "$root/client/index.html"
 ldd "$root/t3" | grep -F "$root/lib/libatomic.so.1"
